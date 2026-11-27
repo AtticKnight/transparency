@@ -1,0 +1,31 @@
+name: Verify the treasury reconciliation dry run
+on:
+  push:
+    branches: [verify/public-gateway-dry-run]
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the reconciliation tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Read the public treasury book through the documented node gateway
+        run: |
+          set -euo pipefail
+          set +e
+          python3 scripts/reconcile.py --node https://gatekeeper.live.application.atto.cash --workers 2 > "$RUNNER_TEMP/treasury-run.txt" 2>&1
+          result=$?
+          set -e
+          cat "$RUNNER_TEMP/treasury-run.txt"
+          test -z "$(git diff --name-only)"
+          # A full book can be reconciled (0) or have reported transfers requiring classification (2).
+          case "$result" in
+            0) grep -F 'Dry-run only' "$RUNNER_TEMP/treasury-run.txt";;
+            2) grep -F 'No files changed; add classification rules and rerun.' "$RUNNER_TEMP/treasury-run.txt";;
+            *) exit "$result";;
+          esac
